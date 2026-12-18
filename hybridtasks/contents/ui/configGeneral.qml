@@ -6,6 +6,7 @@
 
 import QtQuick
 import QtQuick.Controls as QQC2
+import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCM
 import org.kde.kquickcontrols as KQuickControls
@@ -15,24 +16,47 @@ KCM.SimpleKCM {
     property alias cfg_minButtonWidth: minWidth.value
     property alias cfg_maxButtonWidth: maxWidth.value
     property alias cfg_showOnlyCurrentDesktop: currentDesktop.checked
+    property alias cfg_showOnlyCurrentScreen: currentScreen.checked
+    property alias cfg_showOnlyCurrentActivity: currentActivity.checked
     property alias cfg_showLabels: showLabels.checked
+    property alias cfg_labelSingleWindows: labelSingleWindows.checked
     property alias cfg_focusFlash: flashCombo.currentIndex
     property alias cfg_collapseMinimized: collapseCombo.currentIndex
     property alias cfg_outlineWidth: outlineWidth.value
     property alias cfg_outlineUseAccent: outlineAccent.checked
     property alias cfg_outlineColor: outlineColor.color
     property alias cfg_outlineDuration: outlineDuration.value
+    property string cfg_plasmaAccent
+    property string cfg_plasmaAccentDefault
     property alias cfg_groupedClick: groupedClickCombo.currentIndex
     property alias cfg_highlightOnHover: highlightOnHover.checked
     property alias cfg_hoverList: hoverList.checked
     property alias cfg_showAudioIndicator: showAudioIndicator.checked
     property alias cfg_groupIndicator: groupIndicatorCombo.currentIndex
+    property alias cfg_groupingEnabled: groupingEnabled.checked
+    property alias cfg_middleClick: middleClickCombo.currentIndex
 
     Kirigami.FormLayout {
+        QQC2.CheckBox {
+            id: groupingEnabled
+            Kirigami.FormData.label: "Grouping:"
+            text: "Group windows by app (untick for one button per window)"
+        }
+        QQC2.ComboBox {
+            id: middleClickCombo
+            Kirigami.FormData.label: "Middle-clicking a button:"
+            // Index == config value.
+            model: ["Opens a new window", "Closes the window (a grouped app: all its windows)", "Does nothing"]
+        }
         QQC2.CheckBox {
             id: showLabels
             Kirigami.FormData.label: "Ungrouped apps:"
             text: "Show window titles on buttons"
+        }
+        QQC2.CheckBox {
+            id: labelSingleWindows
+            enabled: showLabels.checked
+            text: "Also when the app has only one window"
         }
         QQC2.ComboBox {
             id: rowsCombo
@@ -126,7 +150,7 @@ KCM.SimpleKCM {
         Item {
             enabled: flashCombo.currentIndex > 0
             opacity: enabled ? 1 : 0.4
-            Kirigami.FormData.label: "Preview:"
+            Kirigami.FormData.label: "Outline preview:"
             implicitWidth: Kirigami.Units.gridUnit * 10
             implicitHeight: Kirigami.Units.gridUnit * 6
             Rectangle {
@@ -146,13 +170,31 @@ KCM.SimpleKCM {
                 color: "transparent"
                 radius: Kirigami.Units.cornerRadius * 2
                 border.width: outlineWidth.value
-                border.color: outlineAccent.checked ? Kirigami.Theme.highlightColor : outlineColor.color
+                // The real outline uses the Plasma accent, which can differ from
+                // this window's (application) colour scheme.
+                border.color: outlineAccent.checked ? (cfg_plasmaAccent || Kirigami.Theme.highlightColor) : outlineColor.color
             }
+        }
+        QQC2.Label {
+            enabled: flashCombo.currentIndex > 0
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 18
+            wrapMode: Text.Wrap
+            font: Kirigami.Theme.smallFont
+            opacity: 0.7
+            text: "How the outline drawn around a window you switch to will look."
         }
         QQC2.CheckBox {
             id: currentDesktop
             Kirigami.FormData.label: "Show:"
             text: "Only windows on the current desktop"
+        }
+        QQC2.CheckBox {
+            id: currentScreen
+            text: "Only windows on the screen this panel is on"
+        }
+        QQC2.CheckBox {
+            id: currentActivity
+            text: "Only windows in the current activity"
         }
     }
 }

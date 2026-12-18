@@ -44,14 +44,18 @@ PlasmoidItem {
     Layout.minimumHeight: vertical ? rowHeight * 3 : 0
 
     // ---- sizing -----------------------------------------------------------
-    // rows setting: 0 = automatic (as many rows as fit with comfortably sized
-    // icons), otherwise a fixed count (reduced if the panel is too thin).
+    // rows setting: 0 = automatic, otherwise a fixed count (reduced if the
+    // panel is too thin). Automatic uses one full-height row and only adds
+    // rows (up to as many as fit with comfortably sized icons) when the
+    // buttons wouldn't fit at their natural widths; see chooseAutoRows().
     readonly property int minRowHeight: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * 2
     readonly property int autoRowHeight: Kirigami.Units.iconSizes.smallMedium + Kirigami.Units.smallSpacing * 2
+    readonly property int maxAutoRows: Math.max(1, Math.floor(height / autoRowHeight))
+    property int autoRows: 1
     readonly property int rows: vertical ? 1
         : Plasmoid.configuration.rows > 0
           ? Math.max(1, Math.min(Plasmoid.configuration.rows, Math.floor(height / minRowHeight)))
-          : Math.max(1, Math.floor(height / autoRowHeight))
+          : Math.max(1, Math.min(autoRows, maxAutoRows))
     readonly property int rowHeight: vertical ? Kirigami.Units.iconSizes.medium : Math.floor(height / rows)
     readonly property int iconSize: Math.min(Kirigami.Units.iconSizes.medium,
                                              rowHeight - Kirigami.Units.smallSpacing * 2)
@@ -99,7 +103,7 @@ PlasmoidItem {
                 for (var r = i; r <= e; r++) {
                     var idx = tasksModel.makeModelIndex(r);
                     if (tasksModel.data(idx, R.IsWindow) && !tasksModel.data(idx, R.IsGroupParent)
-                        && !tasksModel.data(idx, R.IsGroupable) && tasksModel.data(idx, R.IsMinimized)) {
+                        && !root.groupsApp(idx) && tasksModel.data(idx, R.IsMinimized)) {
                         mins.push(r);
                         hidden[r] = true;
                     }
@@ -131,10 +135,23 @@ PlasmoidItem {
         var mode = Plasmoid.configuration.collapseMinimized;   // 0 off, 1 when full, 2 always
         var basePlan = mode === 2 ? collapsePlan() : none;
 
+        // Automatic rows: the fewest rows (each as tall as the panel allows)
+        // in which every button fits at its natural width.
+        // Ask the panel for the one-row length, not the length at the current
+        // row count: otherwise a narrow grant keeps the bar stacked, and the
+        // stack keeps the grant narrow.
+        var autoMode = !vertical && Plasmoid.configuration.rows === 0;
+        if (autoMode) {
+            var want = chooseAutoRows(items, basePlan, vertical ? flow.height : flow.width);
+            preferredLength = Math.max(rowHeight, oneRowLength);
+            if (want !== autoRows) { autoRows = want; layoutTimer.restart(); return; }
+        }
+
         // What we ask the panel for: natural widths spread over our rows.
         var natural = widths(basePlan, 100000);
         var widest = Math.max(0, ...natural);
-        preferredLength = Math.max(rowHeight, Math.ceil(total(natural) / rows) + (rows > 1 ? widest : 0));
+        if (!autoMode)
+            preferredLength = Math.max(rowHeight, Math.ceil(total(natural) / rows) + (rows > 1 ? widest : 0));
 
         // What we actually have. Rows can't be packed perfectly, so allow for
         // one wasted button-width per extra row.
@@ -159,7 +176,117 @@ PlasmoidItem {
         ownHidden = plan.hidden;
         stubs = plan.stubs;
         overflowRows = overflow;
+        fillRows(items, plan, ws, overflow, avail);
     }
+
+    // With more than one row, the Flow wraps a button to the next row as soon
+    // as it doesn't fit, which can leave a wide gap at the end of a row.
+    // Instead, split the buttons into rows of similar length and widen the
+    // labelled buttons in each row (to the maximum width first, then evenly
+    // past it) until the row reaches the right edge. Whatever can't be absorbed goes after the row's
+    // last button, so the rows still break where planned.
+    property var extraWidths: ({})
+    property var trailingGaps: ({})
+    function fillRows(items, plan, ws, overflow, avail) {
+        var extra = {}, trail = {};
+        if (!vertical && rows > 1 && !overflow.length && avail > 0) {
+            var vis = [];
+            for (var i = 0; i < ws.length; i++) if (ws[i] > 0) vis.push(i);
+            // Greedy packing with a line limit; returns the lines.
+            function pack(limit) {
+                var lines = [[]], len = 0;
+                vis.forEach(i => {
+                    if (lines[lines.length - 1].length && len + ws[i] > limit) { lines.push([]); len = 0; }
+                    lines[lines.length - 1].push(i);
+                    len += ws[i];
+                });
+                return lines;
+            }
+            // Smallest line limit that still fits in our rows: balanced rows.
+            var lo = Math.max(0, ...vis.map(i => ws[i])), hi = avail;
+            if (lo <= hi && pack(hi).length <= rows) {
+                while (lo < hi) {
+                    var mid = Math.floor((lo + hi) / 2);
+                    if (pack(mid).length <= rows) hi = mid; else lo = mid + 1;
+                }
+                var lines = pack(lo);
+                var target = avail - 1;   // a pixel of slack against rounding
+                lines.forEach((line, li) => {
+                    var free = target - line.reduce((a, i) => a + ws[i], 0);
+                    // Widen labelled buttons evenly, each up to the maximum width.
+                    var grow = line.filter(i => !plan.hidden[i] && items[i].showLabel);
+                    var room = {};
+                    grow.forEach(i => room[i] = Math.max(0, maxLabelWidth - (ws[i] - (plan.stubs[i] ? items[i].stubWidth : 0))));
+                    var all = grow.slice();
+                    grow = grow.filter(i => room[i] > 0);
+                    function spread(set, limited) {
+                        while (free > 0 && set.length) {
+                            var share = Math.max(1, Math.floor(free / set.length));
+                            set.forEach(i => {
+                                var add = Math.min(share, free, limited ? room[i] : free);
+                                if (add <= 0) return;
+                                extra[i] = (extra[i] || 0) + add;
+                                if (limited) room[i] -= add;
+                                free -= add;
+                            });
+                            if (limited) set = set.filter(i => room[i] > 0);
+                        }
+                    }
+                    // First up to the maximum width, then past it if the row
+                    // still falls short (a wider button just shows more title).
+                    spread(grow, true);
+                    spread(all, false);
+                    // Keep the next row's first button from moving up.
+                    if (free > 0 && li < lines.length - 1) trail[line[line.length - 1]] = free;
+                });
+            }
+        }
+        extraWidths = extra;
+        trailingGaps = trail;
+    }
+
+    // Estimate each button's width at k rows (icons scale with the row
+    // height; labels don't) and pick the smallest k that fits. Dropping back
+    // to fewer rows needs some slack, so the bar doesn't flip between counts.
+    property int oneRowLength: 0   // estimated length of every button in one full-height row
+    function chooseAutoRows(items, plan, avail) {
+        var max = maxAutoRows;
+        var sp = Kirigami.Units.smallSpacing;
+        var curIcon = iconSize;
+        for (var k = 1; k <= Math.max(1, max); k++) {
+            var rh = Math.floor(height / k);
+            var icon = Math.min(Kirigami.Units.iconSizes.medium, rh - sp * 2);
+            var iconOnly = rh + sp;
+            var ws = items.map((it, i) => {
+                var w = plan.hidden[i] ? 0
+                      : it.showLabel ? Math.max(minLabelWidth, Math.min(maxLabelWidth, it.naturalWidth - curIcon + icon))
+                      : iconOnly;
+                return w + (plan.stubs[i] ? iconOnly : 0);
+            });
+            var sum = ws.reduce((a, b) => a + b, 0);
+            var widest = Math.max(0, ...ws);
+            if (k === 1) {
+                oneRowLength = sum;
+                // One row is what we ask the panel for, so if it granted that
+                // much, take it (no slack here, or a grant of exactly what we
+                // asked for would never count as enough).
+                if (max <= 1 || avail <= 0 || sum <= avail + 1) return 1;
+                continue;
+            }
+            var capacity = k * avail - (k - 1) * widest;
+            if (k < autoRows) capacity *= 0.9;
+            if (sum <= capacity) return k;
+        }
+        return Math.max(1, max);
+    }
+
+    // Keep a copy of the Plasma accent colour in the config, so the settings
+    // page (which uses the application colour scheme) can preview it.
+    function syncAccent() {
+        var c = String(Kirigami.Theme.highlightColor);
+        if (Plasmoid.configuration.plasmaAccent !== c) Plasmoid.configuration.plasmaAccent = c;
+    }
+    Kirigami.Theme.onHighlightColorChanged: syncAccent()
 
     // ---- the window list ---------------------------------------------------
     TaskManager.VirtualDesktopInfo { id: virtualDesktopInfo }
@@ -169,7 +296,8 @@ PlasmoidItem {
     TaskManager.TasksModel {
         id: tasksModel
 
-        groupMode: TaskManager.TasksModel.GroupApplications
+        groupMode: Plasmoid.configuration.groupingEnabled ? TaskManager.TasksModel.GroupApplications
+                                                         : TaskManager.TasksModel.GroupDisabled
         groupInline: false
         groupingWindowTasksThreshold: -1
         sortMode: TaskManager.TasksModel.SortManual
@@ -178,8 +306,8 @@ PlasmoidItem {
         hideActivatedLaunchers: true
 
         filterByVirtualDesktop: Plasmoid.configuration.showOnlyCurrentDesktop
-        filterByActivity: true
-        filterByScreen: false
+        filterByActivity: Plasmoid.configuration.showOnlyCurrentActivity
+        filterByScreen: Plasmoid.configuration.showOnlyCurrentScreen
         virtualDesktop: virtualDesktopInfo.currentDesktop
         activity: activityInfo.currentActivity
         screenGeometry: Plasmoid.containment.screenGeometry
@@ -197,6 +325,8 @@ PlasmoidItem {
     Connections {
         target: Plasmoid.configuration
         function onShowLabelsChanged() { root.computeLabels(); }
+        function onLabelSingleWindowsChanged() { root.computeLabels(); }
+        function onGroupingEnabledChanged() { labelTimer.restart(); layoutTimer.restart(); adjacencyTimer.restart(); }
         function onLaunchersChanged() {
             if (String(tasksModel.launcherList) !== String(Plasmoid.configuration.launchers))
                 tasksModel.launcherList = Plasmoid.configuration.launchers;
@@ -217,6 +347,7 @@ PlasmoidItem {
         tasksModel.groupingAppIdBlacklist = Plasmoid.configuration.groupingAppIdBlacklist;
         tasksModel.groupingLauncherUrlBlacklist = Plasmoid.configuration.groupingLauncherUrlBlacklist;
         loaded = true;
+        syncAccent();
         computeLabels();
     }
 
@@ -233,7 +364,7 @@ PlasmoidItem {
         for (var row = 0; row < tasksModel.count; row++) {
             var idx = tasksModel.makeModelIndex(row);
             if (!tasksModel.data(idx, R.IsWindow) || tasksModel.data(idx, R.IsGroupParent)) continue;
-            if (tasksModel.data(idx, R.IsGroupable)) continue;
+            if (root.groupsApp(idx)) continue;
             var appId = tasksModel.data(idx, R.AppId) || "";
             var ids = tasksModel.data(idx, R.WinIdList) || [];
             if (!ids.length) continue;
@@ -246,7 +377,11 @@ PlasmoidItem {
         var out = {};
         for (var app in byApp) {
             var wins = byApp[app];
-            if (wins.length < 2) continue;
+            if (wins.length < 2) {
+                // A lone window has nothing to tell apart; label it only if asked.
+                if (Plasmoid.configuration.labelSingleWindows && wins[0].title) out[wins[0].id] = wins[0].title;
+                continue;
+            }
             var ls = Labels.distinguish(wins.map(w => w.title));
             ls = Labels.disambiguate(ls, wins.map(w => w.screen));
             wins.forEach((w, i) => out[w.id] = ls[i]);
@@ -376,6 +511,26 @@ PlasmoidItem {
             var all = Object.assign({}, root.appActions, found);
             for (var u in found) delete root.appActionsPending[u];
             root.appActions = all;
+        }
+    }
+
+    // True when this row's app is grouped (so its windows get no labels and
+    // don't collapse into a minimized stub). With grouping off, nothing is.
+    function groupsApp(idx) {
+        return Plasmoid.configuration.groupingEnabled
+            && !!tasksModel.data(idx, TaskManager.AbstractTasksModel.IsGroupable);
+    }
+
+    // Middle-click on a bar button, per the "Middle-clicking a button" setting.
+    function middleClicked(idx) {
+        var mode = Plasmoid.configuration.middleClick;
+        var R = TaskManager.AbstractTasksModel;
+        if (mode === 1) {
+            // A group parent closes every window in the group; a launcher has nothing to close.
+            if (tasksModel.data(idx, R.IsWindow) || tasksModel.data(idx, R.IsGroupParent))
+                tasksModel.requestClose(idx);
+        } else if (mode === 0) {
+            newInstance(idx);
         }
     }
 
@@ -901,7 +1056,7 @@ PlasmoidItem {
             });
         }
         if (newWindowShown || extra.actions.length || extra.places.length) add({ separator: true });
-        if (!isLauncher) {
+        if (!isLauncher && Plasmoid.configuration.groupingEnabled) {
             add({ text: "Allow this program to be grouped", checkable: true, checked: !!d(R.IsGroupable) },
                 () => tasksModel.requestToggleGrouping(idx));
         }
@@ -930,6 +1085,34 @@ PlasmoidItem {
                 addTo(deskMenu, { separator: true });
                 addTo(deskMenu, { text: "New Desktop", icon: "list-add" },
                       () => tasksModel.requestNewVirtualDesktop(idx));
+            }
+
+            // Move to Activity (only when more than one activity is running)
+            if (activityInfo.numberOfRunningActivities > 1) {
+                var actMenu = addSubMenu({ text: "Show in Activities", icon: "activities" });
+                var onActs = d(R.Activities) || [];
+                var onAllActs = onActs.length === 0;
+                addTo(actMenu, { text: "All Activities", checkable: true, checked: onAllActs },
+                      () => tasksModel.requestActivities(idx, []));
+                addTo(actMenu, { separator: true });
+                var running = activityInfo.runningActivities();
+                for (var a = 0; a < running.length; a++) {
+                    const actId = running[a];
+                    const inIt = !onAllActs && onActs.indexOf(actId) !== -1;
+                    // Tick or untick this activity, keeping the window in the others.
+                    addTo(actMenu, { text: activityInfo.activityName(actId), checkable: true, checked: inIt },
+                          () => {
+                              var now = onAllActs ? [] : onActs.slice();
+                              if (inIt) now = now.filter(x => x !== actId);
+                              else now.push(actId);
+                              // Unticking the last one would mean "all"; keep it in the current one instead.
+                              if (!now.length && inIt) now = [activityInfo.currentActivity];
+                              tasksModel.requestActivities(idx, now);
+                          });
+                }
+                addTo(actMenu, { separator: true });
+                addTo(actMenu, { text: "Only This Activity" },
+                      () => tasksModel.requestActivities(idx, [activityInfo.currentActivity]));
             }
 
             // Move to Monitor
@@ -1076,6 +1259,8 @@ PlasmoidItem {
                 ownHidden: !!root.ownHidden[index]
                 stubRows: root.stubs[index] || []
                 overflowHidden: root.overflowRows.indexOf(index) !== -1
+                extraWidth: root.extraWidths[index] || 0
+                trailingGap: root.trailingGaps[index] || 0
                 onActivateRequested: row => root.activateIndex(root.tasks.makeModelIndex(row), true)
                 onStubRequested: (rows, item) => root.openStub(rows, item)
                 onStubMenuRequested: (rows, item) => root.openStubMenu(rows, item)
@@ -1091,7 +1276,7 @@ PlasmoidItem {
                 onHoverEnded: root.hoverEnded()
                 onContextMenuRequested: (row, item) => root.openContextMenu(row, item)
                 onHighlightRequested: (ids, owner) => root.hoverHighlight(ids, owner)
-                onNewInstanceRequested: row => root.newInstance(root.tasks.makeModelIndex(row))
+                onNewInstanceRequested: row => root.middleClicked(root.tasks.makeModelIndex(row))
                 onDragMoved: (item, x, y, pressX) => root.dragMoved(item, x, y, pressX)
                 onDragFinished: root.dragFinished()
             }

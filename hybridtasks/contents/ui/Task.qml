@@ -91,8 +91,12 @@ Item {
     readonly property int stubWidth: iconOnlyWidth
     readonly property int audioSize: Math.max(12, Math.round(iconSize * 0.6))
 
-    readonly property int ownWidth: ownHidden ? 0 : Math.max(compactWidth, Math.min(naturalWidth, labelCap))
-    width: overflowHidden ? 0 : ownWidth + (stubRows.length ? stubWidth : 0)
+    // Set by main.qml so each row of a multi-row bar reaches the right edge:
+    // extraWidth widens this button, trailingGap is blank space after it.
+    property int extraWidth: 0
+    property int trailingGap: 0
+    readonly property int ownWidth: ownHidden ? 0 : Math.max(compactWidth, Math.min(naturalWidth, labelCap)) + extraWidth
+    width: overflowHidden ? 0 : ownWidth + (stubRows.length ? stubWidth : 0) + trailingGap
     height: rowHeight
     visible: width > 0
 

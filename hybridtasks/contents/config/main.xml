@@ -15,13 +15,19 @@
     <entry name="minButtonWidth" type="Int"><default>100</default></entry>
     <entry name="maxButtonWidth" type="Int"><default>260</default></entry>
     <entry name="showLabels" type="Bool"><default>true</default></entry>
+    <!-- Also label an ungrouped app's window when it is that app's only window -->
+    <entry name="labelSingleWindows" type="Bool"><default>false</default></entry>
     <entry name="focusFlash" type="Int"><default>1</default></entry>
     <entry name="outlineWidth" type="Int"><default>4</default></entry>
     <entry name="outlineUseAccent" type="Bool"><default>true</default></entry>
     <entry name="outlineColor" type="Color"><default>#3daee9</default></entry>
     <entry name="outlineDuration" type="Int"><default>750</default></entry>
+    <!-- Written by the widget: the Plasma accent colour, so the settings preview can show it -->
+    <entry name="plasmaAccent" type="String"><default></default></entry>
     <entry name="collapseMinimized" type="Int"><default>0</default></entry>
     <entry name="showOnlyCurrentDesktop" type="Bool"><default>true</default></entry>
+    <entry name="showOnlyCurrentScreen" type="Bool"><default>false</default></entry>
+    <entry name="showOnlyCurrentActivity" type="Bool"><default>true</default></entry>
     <!-- 0 = show a list of its windows, 1 = cycle through its windows -->
     <entry name="groupedClick" type="Int"><default>0</default></entry>
     <entry name="highlightOnHover" type="Bool"><default>true</default></entry>
@@ -29,5 +35,9 @@
     <entry name="showAudioIndicator" type="Bool"><default>true</default></entry>
     <!-- 0 = nothing, 1 = window count, 2 = arrow (like Plasma's icons-only task manager) -->
     <entry name="groupIndicator" type="Int"><default>1</default></entry>
+    <!-- false = every window gets its own button, whatever the per-app setting -->
+    <entry name="groupingEnabled" type="Bool"><default>true</default></entry>
+    <!-- 0 = open a new window, 1 = close the window (or all of a grouped app's windows), 2 = nothing -->
+    <entry name="middleClick" type="Int"><default>0</default></entry>
   </group>
 </kcfg>
