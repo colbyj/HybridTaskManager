@@ -721,7 +721,8 @@ PlasmoidItem {
         id: listDialog
         location: Plasmoid.location
         type: PlasmaCore.Dialog.PopupMenu
-        hideOnWindowDeactivate: true
+        // Not while a row's right-click menu is open, which may take focus.
+        hideOnWindowDeactivate: !root.menuFromList
         flags: Qt.WindowStaysOnTopHint
         backgroundHints: PlasmaCore.Dialog.SolidBackground
         onVisibleChanged: if (!visible) { root.clearHighlightFrom(windowList); root.listKey = ""; }
@@ -731,6 +732,7 @@ PlasmoidItem {
             tasksModel: root.tasks
             onActivateRequested: idx => { listDialog.visible = false; root.activateIndex(idx, false); }
             onHighlightRequested: (ids, owner) => root.hoverHighlight(ids, owner)
+            onContextMenuRequested: (e, owner, pos) => root.openWindowMenu(e, owner, pos)
         }
     }
 
@@ -753,13 +755,14 @@ PlasmoidItem {
             tasksModel: root.tasks
             onActivateRequested: idx => { hoverDialog.visible = false; root.activateIndex(idx, false); }
             onHighlightRequested: (ids, owner) => root.hoverHighlight(ids, owner)
+            onContextMenuRequested: (e, owner, pos) => root.openWindowMenu(e, owner, pos)
             onHoveredChanged: if (!hovered) hoverCloseTimer.restart()
         }
     }
     Timer {
         id: hoverCloseTimer
         interval: 350
-        onTriggered: if (!root.hoverSourceHovered && !hoverList.hovered) hoverDialog.visible = false
+        onTriggered: if (!root.hoverSourceHovered && !hoverList.hovered && !root.menuFromList) hoverDialog.visible = false
     }
     function openHoverList(key, entries, title, visualParent) {
         hoverSourceHovered = true;
@@ -851,12 +854,35 @@ PlasmoidItem {
     PlasmaExtras.Menu {
         id: contextMenu
         placement: PlasmaExtras.Menu.TopPosedLeftAlignedPopup
+        onStatusChanged: if (status === PlasmaExtras.Menu.Closed && root.menuFromList) {
+            root.menuFromList = false;
+            root.hoverHighlight([], contextMenu);
+            // The pointer may have left the hover list for the menu.
+            if (hoverDialog.visible) hoverCloseTimer.restart();
+        }
+    }
+    // The menu was opened from a row of a window list, which stays open
+    // (and keeps that window highlighted) until the menu closes.
+    property bool menuFromList: false
+
+    // Right-click on a row of a window list: the same menu as a taskbar
+    // button, for that one window.
+    function openWindowMenu(e, owner, pos) {
+        menuFromList = true;
+        openContextMenu(e.row, owner, e.child, pos);
+        hoverHighlight(tasksModel.data(owner.modelIndex(), TaskManager.AbstractTasksModel.WinIdList) || [], contextMenu);
     }
 
-    function openContextMenu(row, visualParent) {
+    // child >= 0: one window inside a group (from a window list).
+    // at: open there (in visualParent's coordinates) rather than beside it.
+    function openContextMenu(row, visualParent, child, at) {
+        if (child === undefined) child = -1;
         var R = TaskManager.AbstractTasksModel;
-        var idx = tasksModel.makeModelIndex(row);
-        var d = r => tasksModel.data(idx, r);
+        // Fresh each use: a stored QModelIndex dangles once the proxy model
+        // regroups/re-sorts, and data() on it can segfault plasmashell.
+        var ix = () => child >= 0 ? tasksModel.makeModelIndex(row, child) : tasksModel.makeModelIndex(row);
+        var idx = ix();
+        var d = r => tasksModel.data(ix(), r);
         var isLauncher = !!d(R.IsLauncher);
         var url = d(R.LauncherUrlWithoutIcon);
         var pinned = url && tasksModel.launcherPosition(url) !== -1;
@@ -881,7 +907,7 @@ PlasmoidItem {
         var newWindowShown = !!d(R.CanLaunchNewInstance) || isLauncher;
         if (newWindowShown) {
             add({ text: isLauncher ? "Start" : "Open New Window", icon: "window-new" },
-                () => isLauncher ? tasksModel.requestActivate(idx) : root.newInstance(idx));
+                () => isLauncher ? tasksModel.requestActivate(ix()) : root.newInstance(ix()));
         }
         var extra = (url && appActions[String(url)]) || { actions: [], places: [] };
         var menuText = s => String(s).replace(/&/g, "&&");
@@ -903,7 +929,7 @@ PlasmoidItem {
         if (newWindowShown || extra.actions.length || extra.places.length) add({ separator: true });
         if (!isLauncher) {
             add({ text: "Allow this program to be grouped", checkable: true, checked: !!d(R.IsGroupable) },
-                () => tasksModel.requestToggleGrouping(idx));
+                () => tasksModel.requestToggleGrouping(ix()));
         }
         if (url) {
             add({ text: pinned ? "Unpin from Task Manager" : "Pin to Task Manager", icon: pinned ? "window-unpin" : "window-pin" },
@@ -918,18 +944,18 @@ PlasmoidItem {
                 var onDesks = d(R.VirtualDesktops) || [];
                 var onAll = !!d(R.IsOnAllVirtualDesktops);
                 addTo(deskMenu, { text: "All Desktops", checkable: true, checked: onAll },
-                      () => tasksModel.requestVirtualDesktops(idx, []));
+                      () => tasksModel.requestVirtualDesktops(ix(), []));
                 addTo(deskMenu, { separator: true });
                 var ids = virtualDesktopInfo.desktopIds, names = virtualDesktopInfo.desktopNames;
                 for (var i = 0; i < ids.length; i++) {
                     const id = ids[i];
                     addTo(deskMenu, { text: (i + 1) + "  " + names[i], checkable: true,
                                       checked: !onAll && onDesks.indexOf(id) !== -1 },
-                          () => tasksModel.requestVirtualDesktops(idx, [id]));
+                          () => tasksModel.requestVirtualDesktops(ix(), [id]));
                 }
                 addTo(deskMenu, { separator: true });
                 addTo(deskMenu, { text: "New Desktop", icon: "list-add" },
-                      () => tasksModel.requestNewVirtualDesktop(idx));
+                      () => tasksModel.requestNewVirtualDesktop(ix()));
             }
 
             // Move to Monitor
@@ -959,17 +985,17 @@ PlasmoidItem {
             if (!d(R.IsGroupParent)) {
                 var moreMenu = addSubMenu({ text: "More", icon: "view-more-symbolic" });
                 if (d(R.IsMovable))
-                    addTo(moreMenu, { text: "Move", icon: "transform-move" }, () => tasksModel.requestMove(idx));
+                    addTo(moreMenu, { text: "Move", icon: "transform-move" }, () => tasksModel.requestMove(ix()));
                 if (d(R.IsResizable))
-                    addTo(moreMenu, { text: "Resize", icon: "transform-scale" }, () => tasksModel.requestResize(idx));
+                    addTo(moreMenu, { text: "Resize", icon: "transform-scale" }, () => tasksModel.requestResize(ix()));
                 addTo(moreMenu, { separator: true });
                 addTo(moreMenu, { text: "Keep Above Others", icon: "window-keep-above", checkable: true, checked: !!d(R.IsKeepAbove) },
-                      () => tasksModel.requestToggleKeepAbove(idx));
+                      () => tasksModel.requestToggleKeepAbove(ix()));
                 addTo(moreMenu, { text: "Keep Below Others", icon: "window-keep-below", checkable: true, checked: !!d(R.IsKeepBelow) },
-                      () => tasksModel.requestToggleKeepBelow(idx));
+                      () => tasksModel.requestToggleKeepBelow(ix()));
                 if (d(R.IsFullScreenable))
                     addTo(moreMenu, { text: "Fullscreen", icon: "view-fullscreen", checkable: true, checked: !!d(R.IsFullScreen) },
-                          () => tasksModel.requestToggleFullScreen(idx));
+                          () => tasksModel.requestToggleFullScreen(ix()));
             }
 
             add({ separator: true });
@@ -977,12 +1003,13 @@ PlasmoidItem {
             if (d(R.IsGroupParent)) {
                 for (c = 0; c < tasksModel.rowCount(idx); c++) wins.push([row, c]);
             } else {
-                wins.push([row, -1]);
+                wins.push([row, child]);
             }
             addWindowActions(add, wins);
         }
         contextMenu.visualParent = visualParent;
-        contextMenu.openRelative();
+        if (at) contextMenu.open(at.x, at.y);
+        else contextMenu.openRelative();
     }
 
     // Minimize / restore / maximize / close for one window or a set of them

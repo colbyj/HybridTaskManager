@@ -26,6 +26,9 @@ Item {
     property string title: ""
 
     signal activateRequested(var modelIndex)
+    // Right-click on a row: entry is its { row, child, app }; pos is the
+    // click, in owner's coordinates.
+    signal contextMenuRequested(var entry, Item owner, point pos)
     // ids empty = stop highlighting. owner: the hovered row.
     signal highlightRequested(var ids, Item owner)
 
@@ -172,6 +175,10 @@ Item {
                     }
                     TapHandler {
                         onTapped: list.activateRequested(row.modelIndex())
+                    }
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: (point) => list.contextMenuRequested(entry.modelData, row, point.position)
                     }
 
                     Rectangle {
