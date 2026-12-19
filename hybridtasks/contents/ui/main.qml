@@ -159,6 +159,42 @@ PlasmoidItem {
         ownHidden = plan.hidden;
         stubs = plan.stubs;
         overflowRows = overflow;
+        geometryTimer.restart();
+    }
+
+    // Tell KWin where each window's button is, so minimizing animates to it
+    // (and not to another task manager, e.g. one on another screen). A window
+    // collapsed into a stub goes to the stub; one in "+N" to that button.
+    Timer { id: geometryTimer; interval: 100; onTriggered: root.publishGeometries() }
+    function publishGeometries() {
+        var R = TaskManager.AbstractTasksModel;
+        function publish(idx, item) {
+            if (!item.visible || item.width <= 0) return;
+            var p = item.mapToGlobal(0, 0);
+            tasksModel.requestPublishDelegateGeometry(idx, Qt.rect(p.x, p.y, item.width, item.height), item);
+        }
+        function publishRow(row, item) {
+            var idx = tasksModel.makeModelIndex(row);
+            if (tasksModel.data(idx, R.IsLauncher)) return;
+            if (tasksModel.data(idx, R.IsGroupParent)) {
+                for (var c = 0; c < tasksModel.rowCount(idx); c++) publish(tasksModel.makeModelIndex(row, c), item);
+            } else {
+                publish(idx, item);
+            }
+        }
+        for (var i = 0; i < repeater.count; i++) {
+            var it = repeater.itemAt(i);
+            if (!it) continue;
+            var over = overflowRows.indexOf(i) !== -1;
+            if (!ownHidden[i]) publishRow(i, over ? overflowButton : it.ownButton);
+            (stubs[i] || []).forEach(r => publishRow(r, over ? overflowButton : it.stubButton));
+        }
+    }
+    // The panel itself moving (e.g. to another edge or screen).
+    Connections {
+        target: root.Window.window
+        function onXChanged() { geometryTimer.restart(); }
+        function onYChanged() { geometryTimer.restart(); }
     }
 
     // ---- the window list ---------------------------------------------------
@@ -1078,6 +1114,8 @@ PlasmoidItem {
         anchors.fill: parent
         flow: root.vertical ? Flow.TopToBottom : Flow.LeftToRight
         clip: true
+        // Buttons moved (layout, drag-reorder): their minimize targets did too.
+        onPositioningComplete: geometryTimer.restart()
 
         Repeater {
             id: repeater

@@ -76,6 +76,9 @@ Item {
     // A function, not a property: a stored QModelIndex dangles after the proxy
     // model regroups/re-sorts, and using it can segfault plasmashell.
     function modelIndex() { return tasksModel.makeModelIndex(index); }
+    // The parts main.qml reports to KWin as where the windows minimize to.
+    readonly property Item ownButton: own
+    readonly property Item stubButton: stub
 
     // Widths main.qml uses to plan the layout. They don't depend on the layout
     // state, so planning can't feed back into itself.
